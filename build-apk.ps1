@@ -10,9 +10,9 @@ $out=Join-Path $PSScriptRoot 'app/build/manual'
 foreach($dir in @('classes','tests','dex','apk')) { New-Item -ItemType Directory -Force (Join-Path $out $dir) | Out-Null }
 function Run([string]$program,[string[]]$arguments) { & $program @arguments; if($LASTEXITCODE -ne 0) { throw "$program failed ($LASTEXITCODE)" } }
 $src='app/src/main/java/ru/tileclock'
-$testSources=@("$src/TurnTimer.java","$src/GameLayoutPlan.java","$src/SetupLayoutPlan.java","$src/PlayerOrder.java")+@(Get-ChildItem tests/*.java | ForEach-Object FullName)
+$testSources=@("$src/TurnTimer.java","$src/GameLayoutPlan.java","$src/SetupLayoutPlan.java","$src/PlayerOrder.java","$src/WinHistory.java")+@(Get-ChildItem tests/*.java | ForEach-Object FullName)
 Run 'javac' (@('-encoding','UTF-8','-d',"$out/tests")+$testSources)
-foreach($test in @('TurnTimerTest','GameLayoutTest','SetupLayoutTest','PlayerOrderTest')) { Run 'java' @('-cp',"$out/tests",$test) }
+foreach($test in @('TurnTimerTest','GameLayoutTest','SetupLayoutTest','PlayerOrderTest','WinHistoryTest')) { Run 'java' @('-cp',"$out/tests",$test) }
 Run 'javac' (@('--release','17','-encoding','UTF-8','-classpath',$platform,'-d',"$out/classes")+@(Get-ChildItem "$src/*.java" | ForEach-Object FullName))
 Run 'jar' @('--create','--file',"$out/classes.jar",'-C',"$out/classes",'.')
 Run "$bt/d8.bat" @('--lib',$platform,'--min-api','26','--output',"$out/dex","$out/classes.jar")

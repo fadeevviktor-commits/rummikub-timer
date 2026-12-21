@@ -24,7 +24,8 @@ public class MainActivity extends Activity {
     private TextView currentStatus;
     private boolean settingsMigrated;
     private GameLayout gameLayout;
-    private TextView headline, round, next, pauseButton;
+    private TextView headline, round, next, pauseButton, winnerButton;
+    private WinHistory winHistory = new WinHistory();
     private TimerTile tile;
     private TurnTimer timer;
     private ToneGenerator tones;
@@ -61,6 +62,7 @@ public class MainActivity extends Activity {
         firstPlayer=Math.max(0,Math.min(count-1,p.getInt("firstPlayer",0)));
         for (int i=0;i<4;i++) { names[i]=p.getString("name"+i,names[i]); faces[i]=Math.max(0,Math.min(avatars.length-1,p.getInt("face"+i,i))); }
         settingsMigrated=p.getBoolean("orderedListV2",false);
+        winHistory=WinHistory.parse(p.getString("winHistory",""));
         game=p.getBoolean("game",false);
         if(!settingsMigrated && !game) migrateOrder();
         if (game) {
@@ -155,6 +157,9 @@ public class MainActivity extends Activity {
         });
         LinearLayout header=column(); LinearLayout top=row();
         top.addView(text("Руммикуб",23,true),new LinearLayout.LayoutParams(0,dp(48),1));
+        TextView statsBtn=text("🏆",20,false); statsBtn.setGravity(Gravity.CENTER); statsBtn.setContentDescription("Статистика побед"); statsBtn.setFocusable(true);
+        statsBtn.setOnClickListener(w->{hideKeyboard(setup);showStats();});
+        top.addView(statsBtn,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView menu=menuButton(()->showMenu(false)); top.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48))); header.addView(top);
         TextView title=text("Собираемся играть",26,true); fitText(title,20,26); header.addView(title,new LinearLayout.LayoutParams(-1,dp(40)));
         header.addView(text("Игроки идут по порядку списка",13,false),new LinearLayout.LayoutParams(-1,dp(28))); setup.addSection(header);
@@ -301,10 +306,21 @@ public class MainActivity extends Activity {
     }
     private void showMenu(boolean playing) {
         if(playing){timer.pause(SystemClock.elapsedRealtime());persist();refreshGame();}
-        String[] items=playing?new String[]{sound?"Выключить звук":"Включить звук","Памятка","Завершить игру"}:new String[]{sound?"Выключить звук":"Включить звук","Памятка"};
+        String[] items=playing
+            ?new String[]{"Указать победителя","Статистика побед",sound?"Выключить звук":"Включить звук","Памятка","Завершить игру"}
+            :new String[]{"Статистика побед",sound?"Выключить звук":"Включить звук","Памятка"};
         new AlertDialog.Builder(this).setTitle("Меню").setItems(items,(d,item)->{
-            if(item==0){sound=!sound;persist();if(sound)beep(ToneGenerator.TONE_PROP_BEEP,100);}
-            else if(item==1)showRules();else confirmExit();
+            if(playing) {
+                if(item==0)chooseWinner();
+                else if(item==1)showStats();
+                else if(item==2){sound=!sound;persist();if(sound)beep(ToneGenerator.TONE_PROP_BEEP,100);}
+                else if(item==3)showRules();
+                else confirmExit();
+            } else {
+                if(item==0)showStats();
+                else if(item==1){sound=!sound;persist();if(sound)beep(ToneGenerator.TONE_PROP_BEEP,100);}
+                else showRules();
+            }
         }).setNegativeButton("Закрыть",null).show();
     }
     private void showGame() {
@@ -319,7 +335,16 @@ public class MainActivity extends Activity {
             previousSecond=duration;beep(ToneGenerator.TONE_PROP_ACK,100);persist();refreshGame();
         });addGame(tile);
         next=text("",15,false);next.setGravity(Gravity.CENTER);next.setTextColor(0xff6d736f);next.setSingleLine(true);fitText(next,13,15);addGame(next);
-        pauseButton=button("Пауза",false,()->{if(timer.state==TurnTimer.State.PAUSED)timer.resume(SystemClock.elapsedRealtime());else timer.pause(SystemClock.elapsedRealtime());persist();refreshGame();});addGame(pauseButton);
+        LinearLayout actions=row();
+        pauseButton=button("Пауза",false,()->{if(timer.state==TurnTimer.State.PAUSED)timer.resume(SystemClock.elapsedRealtime());else timer.pause(SystemClock.elapsedRealtime());persist();refreshGame();});
+        pauseButton.setSingleLine(true); fitText(pauseButton,11,16);
+        LinearLayout.LayoutParams pauseLp=new LinearLayout.LayoutParams(0,-1,1); pauseLp.rightMargin=dp(8);
+        actions.addView(pauseButton,pauseLp);
+        winnerButton=button("🏆 Победа",false,this::chooseWinner);
+        winnerButton.setSingleLine(true); fitText(winnerButton,11,16);
+        winnerButton.setContentDescription("Указать победителя");
+        actions.addView(winnerButton,new LinearLayout.LayoutParams(0,-1,1));
+        addGame(actions);
         refreshGame();handler.removeCallbacks(ticker);handler.post(ticker);
     }
     private void refreshGame() {
@@ -328,20 +353,183 @@ public class MainActivity extends Activity {
         round.setText(paused?"ПАУЗА":"КРУГ "+((timer.turn-1)/count+1));headline.setText(displayName(timer.player));
         currentStatus.setText(paused?"Таймер остановлен":ready?"Начинает игру":"Ваш ход");
         next.setText(avatarText(faces[(timer.player+1)%count],"  Далее: "+displayName((timer.player+1)%count),28));
-        pauseButton.setText(paused?"Продолжить  ▶":"Ⅱ  Пауза");pauseButton.setBackground(bg(paused?BLUE:CREAM,16,!paused));pauseButton.setTextColor(paused?Color.WHITE:INK);
+        pauseButton.setText(paused?"Продолжить ▶":"Ⅱ Пауза");pauseButton.setBackground(bg(paused?BLUE:CREAM,16,!paused));pauseButton.setTextColor(paused?Color.WHITE:INK);
         pauseButton.setEnabled(!ready);pauseButton.setAlpha(ready?.4f:1f);
+        winnerButton.setBackground(bg(CREAM,16,true));winnerButton.setTextColor(INK);
+        winnerButton.setEnabled(!ready);winnerButton.setAlpha(ready?.4f:1f);
         tile.setContentDescription(ready?"Старт таймера":paused?"Продолжить таймер":"Передать ход: "+displayName((timer.player+1)%count));tile.invalidate();
+    }
+    private void chooseWinner() {
+        if(!game || timer==null)return;
+        timer.pause(SystemClock.elapsedRealtime());refreshGame();persist();
+        int turnsToWin=Math.max(1,timer.turn);
+        LinearLayout body=column(); body.setPadding(dp(20),dp(12),dp(20),dp(4));
+        TextView subtitle=text("Ходов в партии: "+WinHistory.formatTurns(turnsToWin),14,false);
+        subtitle.setTextColor(0xff6d736f);
+        LinearLayout.LayoutParams subLp=new LinearLayout.LayoutParams(-1,-2); subLp.bottomMargin=dp(12);
+        body.addView(subtitle,subLp);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Кто выиграл?").setView(body).setNegativeButton("Отмена",null).create();
+        for(int i=0;i<count;i++) {
+            final int index=i;
+            LinearLayout item=row(); item.setPadding(dp(12),dp(10),dp(12),dp(10));
+            boolean current=index==timer.player;
+            GradientDrawable cardBg=bg(current?0xffeef3fc:0xfffff9f0,14,true);
+            if(current)cardBg.setStroke(dp(1.5f),BLUE);
+            item.setBackground(cardBg);
+            ImageView av=avatarIcon(faces[index]);
+            LinearLayout.LayoutParams avLp=new LinearLayout.LayoutParams(dp(40),dp(40)); avLp.rightMargin=dp(12);
+            item.addView(av,avLp);
+            LinearLayout info=column();
+            info.addView(text(displayName(index),17,true));
+            if(current) {
+                TextView tag=text("Сейчас ходит",12,false); tag.setTextColor(BLUE);
+                info.addView(tag);
+            }
+            item.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+            TextView trophy=text("🏆",18,false); trophy.setGravity(Gravity.CENTER);
+            item.addView(trophy,new LinearLayout.LayoutParams(dp(32),-2));
+            item.setOnClickListener(v->{dialog.dismiss();recordWin(index,turnsToWin);});
+            LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,-2); rowLp.bottomMargin=dp(8);
+            body.addView(item,rowLp);
+        }
+        dialog.show();
+    }
+    private void recordWin(int winnerIndex,int turnsToWin) {
+        long nowMs=System.currentTimeMillis();
+        String winnerName=displayName(winnerIndex);
+        winHistory.add(winnerName,faces[winnerIndex],nowMs,turnsToWin,count);
+        beep(ToneGenerator.TONE_PROP_ACK,180);
+        game=false; persist(); showSetup();
+        new AlertDialog.Builder(this)
+            .setTitle("Победа! 🏆")
+            .setMessage("Победитель: "+winnerName+"\nХодов до победы: "+WinHistory.formatTurns(turnsToWin)+"\nДата: "+WinHistory.formatDate(nowMs))
+            .setPositiveButton("Статистика",(d,w)->showStats())
+            .setNegativeButton("Новая игра",null)
+            .show();
+    }
+    private void showStats() { new StatsDialog().show(); }
+    private class StatsDialog extends Dialog {
+        final LinearLayout content;
+        final TextView clearBtn;
+        StatsDialog() {
+            super(MainActivity.this,android.R.style.Theme_Material_Light_NoActionBar);
+            LinearLayout root=column(); root.setPadding(dp(16),dp(12),dp(16),dp(12)); root.setBackgroundColor(CREAM);
+            root.setOnApplyWindowInsetsListener((v,insets)->{ if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()); v.setPadding(dp(16)+bars.left,dp(12)+bars.top,dp(16)+bars.right,dp(12)+bars.bottom);}return insets;});
+            LinearLayout head=row();
+            TextView title=text("Статистика побед",24,true); fitText(title,18,24);
+            head.addView(title,new LinearLayout.LayoutParams(0,dp(48),1));
+            head.addView(button("×",false,()->dismiss()),new LinearLayout.LayoutParams(dp(48),dp(48)));
+            root.addView(head);
+            ScrollView scroll=new ScrollView(MainActivity.this);
+            content=column(); content.setPadding(0,dp(8),0,dp(8));
+            scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+            root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            clearBtn=button("Очистить статистику",false,()->{
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Очистить статистику?")
+                    .setMessage("Все сохранённые победы будут удалены.")
+                    .setPositiveButton("Очистить",(d,w)->{winHistory.clear();persist();render();})
+                    .setNegativeButton("Отмена",null)
+                    .show();
+            });
+            LinearLayout.LayoutParams clearLp=new LinearLayout.LayoutParams(-1,dp(52)); clearLp.topMargin=dp(8);
+            root.addView(clearBtn,clearLp);
+            setContentView(root);
+            render();
+        }
+        void render() {
+            content.removeAllViews();
+            if(winHistory.isEmpty()) {
+                clearBtn.setVisibility(View.GONE);
+                LinearLayout empty=column(); empty.setGravity(Gravity.CENTER); empty.setPadding(dp(20),dp(36),dp(20),dp(36));
+                empty.setBackground(bg(0xfffff9f0,16,true));
+                TextView icon=text("🏆",36,false); icon.setGravity(Gravity.CENTER); empty.addView(icon);
+                TextView h=text("Пока нет побед",19,true); h.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams hLp=new LinearLayout.LayoutParams(-1,-2); hLp.topMargin=dp(10); empty.addView(h,hLp);
+                TextView msg=text("Нажмите «Победа» во время партии, чтобы сохранить победителя, дату и количество ходов.",14,false);
+                msg.setGravity(Gravity.CENTER); msg.setTextColor(0xff6d736f);
+                LinearLayout.LayoutParams mLp=new LinearLayout.LayoutParams(-1,-2); mLp.topMargin=dp(6); empty.addView(msg,mLp);
+                LinearLayout.LayoutParams eLp=new LinearLayout.LayoutParams(-1,-2); eLp.topMargin=dp(16);
+                content.addView(empty,eLp);
+                return;
+            }
+            clearBtn.setVisibility(View.VISIBLE);
+            TextView leaderTitle=text("Победы игроков",16,true);
+            LinearLayout.LayoutParams ltLp=new LinearLayout.LayoutParams(-1,-2); ltLp.topMargin=dp(4); ltLp.bottomMargin=dp(8);
+            content.addView(leaderTitle,ltLp);
+            java.util.List<WinHistory.PlayerStats> summary=winHistory.summarize();
+            for(int i=0;i<summary.size();i++) {
+                WinHistory.PlayerStats s=summary.get(i);
+                LinearLayout card=row(); card.setPadding(dp(12),dp(10),dp(12),dp(10));
+                card.setBackground(bg(0xfffff9f0,14,true));
+                TextView rank=text(""+(i+1),13,true); rank.setTextColor(0xff6d736f); rank.setGravity(Gravity.CENTER);
+                card.addView(rank,new LinearLayout.LayoutParams(dp(22),-2));
+                ImageView av=avatarIcon(s.face);
+                LinearLayout.LayoutParams avLp=new LinearLayout.LayoutParams(dp(40),dp(40)); avLp.leftMargin=dp(4); avLp.rightMargin=dp(10);
+                card.addView(av,avLp);
+                LinearLayout info=column();
+                TextView nm=text(s.name,16,true); nm.setSingleLine(true); info.addView(nm);
+                TextView meta=text("Лучшая: "+WinHistory.formatTurns(s.bestTurns)+" · ср.: "+s.averageTurns,12,false);
+                meta.setTextColor(0xff6d736f); info.addView(meta);
+                card.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+                TextView wins=text(WinHistory.formatWins(s.wins),14,true); wins.setTextColor(BLUE); wins.setGravity(Gravity.END);
+                LinearLayout.LayoutParams wLp=new LinearLayout.LayoutParams(-2,-2); wLp.leftMargin=dp(8);
+                card.addView(wins,wLp);
+                LinearLayout.LayoutParams cLp=new LinearLayout.LayoutParams(-1,-2); cLp.bottomMargin=dp(8);
+                content.addView(card,cLp);
+            }
+            TextView histTitle=text("История партий ("+winHistory.size()+")",16,true);
+            LinearLayout.LayoutParams htLp=new LinearLayout.LayoutParams(-1,-2); htLp.topMargin=dp(12); htLp.bottomMargin=dp(4);
+            content.addView(histTitle,htLp);
+            TextView hint=text("Долгое нажатие на запись удаляет её",12,false); hint.setTextColor(0xff6d736f);
+            LinearLayout.LayoutParams hintLp=new LinearLayout.LayoutParams(-1,-2); hintLp.bottomMargin=dp(8);
+            content.addView(hint,hintLp);
+            java.util.List<WinHistory.Record> records=winHistory.records();
+            for(int i=0;i<records.size();i++) {
+                final int index=i;
+                WinHistory.Record r=records.get(i);
+                LinearLayout card=row(); card.setPadding(dp(12),dp(10),dp(12),dp(10));
+                card.setBackground(bg(0xfffff9f0,14,true));
+                ImageView av=avatarIcon(r.winnerFace);
+                LinearLayout.LayoutParams avLp=new LinearLayout.LayoutParams(dp(36),dp(36)); avLp.rightMargin=dp(10);
+                card.addView(av,avLp);
+                LinearLayout left=column();
+                TextView nm=text(r.winnerName,16,true); nm.setSingleLine(true); left.addView(nm);
+                TextView dt=text(WinHistory.formatDate(r.timestamp),12,false); dt.setTextColor(0xff6d736f); left.addView(dt);
+                card.addView(left,new LinearLayout.LayoutParams(0,-2,1));
+                LinearLayout right=column(); right.setGravity(Gravity.END);
+                TextView tr=text(WinHistory.formatTurns(r.turns),14,true); tr.setGravity(Gravity.END); right.addView(tr);
+                TextView pl=text(r.players+" игр.",12,false); pl.setTextColor(0xff6d736f); pl.setGravity(Gravity.END); right.addView(pl);
+                LinearLayout.LayoutParams rLp=new LinearLayout.LayoutParams(-2,-2); rLp.leftMargin=dp(8);
+                card.addView(right,rLp);
+                card.setOnLongClickListener(v->{
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Удалить запись?")
+                        .setMessage(r.winnerName+" · "+WinHistory.formatTurns(r.turns)+"\n"+WinHistory.formatDate(r.timestamp))
+                        .setPositiveButton("Удалить",(d,w)->{winHistory.removeAt(index);persist();render();})
+                        .setNegativeButton("Отмена",null)
+                        .show();
+                    return true;
+                });
+                LinearLayout.LayoutParams cLp=new LinearLayout.LayoutParams(-1,-2); cLp.bottomMargin=dp(8);
+                content.addView(card,cLp);
+            }
+        }
+        @Override protected void onStart(){super.onStart(); getWindow().setLayout(-1,-1); getWindow().setStatusBarColor(CREAM); getWindow().setNavigationBarColor(CREAM); if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false); getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);}
     }
     private void confirmExit() {
         timer.pause(SystemClock.elapsedRealtime());refreshGame();persist();
         new AlertDialog.Builder(this).setTitle("Завершить игру?").setMessage("Имена, аватары и время сохранятся. Новая игра начнётся с первого игрока в списке.")
-            .setPositiveButton("Завершить",(d,w)->{game=false;persist();showSetup();}).setNegativeButton("Остаться",null).show();
+            .setPositiveButton("Завершить",(d,w)->{game=false;persist();showSetup();})
+            .setNeutralButton("Указать победителя",(d,w)->chooseWinner())
+            .setNegativeButton("Остаться",null).show();
     }
     @Override public void onBackPressed() { if(game)confirmExit(); else super.onBackPressed(); }
     private void beep(int tone,int length) { if(sound && tones!=null) try { tones.startTone(tone,length); } catch(RuntimeException ignored){} }
     private void persist() {
         android.content.SharedPreferences.Editor p=getSharedPreferences("game",MODE_PRIVATE).edit();
         p.putBoolean("orderedListV2",settingsMigrated);
+        p.putString("winHistory",winHistory.serialize());
         p.putInt("count",count).putInt("duration",duration).putBoolean("sound",sound).putBoolean("game",game).putInt("firstPlayer",firstPlayer);
         for(int i=0;i<4;i++)p.putString("name"+i,names[i]).putInt("face"+i,faces[i]);
         if(timer!=null && game)p.putInt("player",timer.player).putInt("turn",timer.turn).putString("state",timer.state.name()).putLong("remaining",timer.remaining(SystemClock.elapsedRealtime()));

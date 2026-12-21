@@ -8,11 +8,12 @@ PLATFORM="$ANDROID_SDK_ROOT/platforms/android-35/android.jar"
 OUT="$PWD/app/build/manual"
 mkdir -p "$OUT/classes" "$OUT/tests" "$OUT/dex" "$OUT/apk"
 export PATH="$JAVA_HOME/bin:$PATH"
-javac -encoding UTF-8 -d "$OUT/tests" app/src/main/java/ru/tileclock/TurnTimer.java app/src/main/java/ru/tileclock/GameLayoutPlan.java app/src/main/java/ru/tileclock/SetupLayoutPlan.java app/src/main/java/ru/tileclock/PlayerOrder.java tests/*.java
+javac -encoding UTF-8 -d "$OUT/tests" app/src/main/java/ru/tileclock/TurnTimer.java app/src/main/java/ru/tileclock/GameLayoutPlan.java app/src/main/java/ru/tileclock/SetupLayoutPlan.java app/src/main/java/ru/tileclock/PlayerOrder.java app/src/main/java/ru/tileclock/WinHistory.java tests/*.java
 java -cp "$OUT/tests" TurnTimerTest
 java -cp "$OUT/tests" GameLayoutTest
 java -cp "$OUT/tests" SetupLayoutTest
 java -cp "$OUT/tests" PlayerOrderTest
+java -cp "$OUT/tests" WinHistoryTest
 javac --release 17 -encoding UTF-8 -classpath "$PLATFORM" -d "$OUT/classes" app/src/main/java/ru/tileclock/*.java
 jar --create --file "$OUT/classes.jar" -C "$OUT/classes" .
 "$BUILD_TOOLS/d8" --lib "$PLATFORM" --min-api 26 --output "$OUT/dex" "$OUT/classes.jar"
